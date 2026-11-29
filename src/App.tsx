@@ -1,14 +1,16 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import {
   Calendar as CalendarIcon,
   BarChart3,
-  Flame,
   Plus,
   Camera,
   ChevronLeft,
   ChevronRight,
   X,
-  CheckCircle2,
+  Check,
+  Edit2,
+  Trash2,
+  Utensils
 } from 'lucide-react';
 
 interface FoodItem {
@@ -29,7 +31,7 @@ interface MealRecord {
 }
 
 interface DayData {
-  date: string; // YYYY-MM-DD
+  date: string;
   meals: MealRecord[];
 }
 
@@ -38,90 +40,61 @@ const TARGET_PROTEIN = 140;
 const TARGET_FAT = 55;
 const TARGET_CARBS = 270;
 
-// コンポーネントの外側に配置
-const generateId = (prefix: string) => {
-  return `${prefix}_${crypto.randomUUID()}`;
+const STORAGE_KEY = 'bitelog_records_v1';
+
+const getTodayString = () => {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
 };
 
-const INITIAL_DATA: Record<string, DayData> = {
-  "2026-11-28": {
-    date: "2026-11-28",
-    meals: [
-      {
-        id: "m1",
-        mealType: "breakfast",
-        time: "08:15",
-        items: [
-          { id: "f1", name: "ギリシャヨーグルト プレーン", calories: 92, protein: 10, fat: 0, carbs: 4.8, barcode: "4902720138987" },
-          { id: "f2", name: "全粒粉パン (1枚) & バナナ", calories: 230, protein: 6.5, fat: 3.2, carbs: 45 }
-        ]
-      },
-      {
-        id: "m2",
-        mealType: "lunch",
-        time: "12:40",
-        items: [
-          { id: "f3", name: "サラダチキン プレーン (セブン)", calories: 115, protein: 24.1, fat: 1.2, carbs: 0, barcode: "4901002139045" },
-          { id: "f4", name: "パックご飯 (200g)", calories: 302, protein: 5.0, fat: 0.8, carbs: 67.2 },
-          { id: "f5", name: "具だくさん味噌汁", calories: 65, protein: 4.2, fat: 1.5, carbs: 8.5 }
-        ]
-      },
-      {
-        id: "m3",
-        mealType: "dinner",
-        time: "19:30",
-        items: [
-          { id: "f6", name: "豚ヒレ肉の生姜焼き & キャベツ", calories: 420, protein: 35.0, fat: 14.5, carbs: 12.0 },
-          { id: "f7", name: "玄米ごはん (150g)", calories: 228, protein: 4.2, fat: 1.5, carbs: 49.5 }
-        ]
-      }
-    ]
-  },
-  "2026-11-27": {
-    date: "2026-11-27",
-    meals: [
-      {
-        id: "m4",
-        mealType: "lunch",
-        time: "13:00",
-        items: [{ id: "f8", name: "ツナマヨおにぎり & 唐揚げ", calories: 680, protein: 22, fat: 28, carbs: 75 }]
-      },
-      {
-        id: "m5",
-        mealType: "dinner",
-        time: "20:00",
-        items: [{ id: "f9", name: "日清 完全メシ 欧風カレー", calories: 462, protein: 16.5, fat: 12.3, carbs: 68.2, barcode: "4902105947234" }]
-      }
-    ]
-  },
-  "2026-11-26": {
-    date: "2026-11-26",
-    meals: [
-      {
-        id: "m6",
-        mealType: "dinner",
-        time: "21:30",
-        items: [{ id: "f10", name: "居酒屋（焼き鳥・ハイボール2杯）", calories: 1450, protein: 65, fat: 58, carbs: 45 }]
-      }
-    ]
-  }
-};
-
-const SAMPLE_BARCODES = [
-  { barcode: "4901002139045", name: "サラダチキン ハーブ", calories: 112, protein: 23.8, fat: 1.1, carbs: 0.2 },
-  { barcode: "4902720138987", name: "ギリシャヨーグルト 脂肪0", calories: 92, protein: 10.0, fat: 0, carbs: 4.8 },
-  { barcode: "4902105947234", name: "完全メシ キーマカレー", calories: 455, protein: 20.2, fat: 11.5, carbs: 64.0 },
-  { barcode: "4901777018686", name: "プロテインバー チョコ", calories: 185, protein: 15.0, fat: 8.5, carbs: 12.0 }
-];
+const generateId = (prefix: string) => `${prefix}_${crypto.randomUUID()}`;
 
 export default function App() {
-  const [currentDate, setCurrentDate] = useState("2026-11-28");
+  const [currentDate, setCurrentDate] = useState<string>(getTodayString);
   const [activeTab, setActiveTab] = useState<'daily' | 'calendar' | 'trends'>('daily');
-  const [data, setData] = useState<Record<string, DayData>>(INITIAL_DATA);
+
+  // localStorage から取得、なければ空オブジェクト
+  const [data, setData] = useState<Record<string, DayData>>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      return saved ? JSON.parse(saved) : {};
+    } catch {
+      return {};
+    }
+  });
+
+  // データ更新時に自動保存
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    } catch (e) {
+      console.error('Storage save error:', e);
+    }
+  }, [data]);
+
+  // モーダル管理
   const [isScannerOpen, setIsScannerOpen] = useState(false);
-  const [scannedFood, setScannedFood] = useState<FoodItem | null>(null);
   const [isScanningApi, setIsScanningApi] = useState(false);
   const [selectedMealType, setSelectedMealType] = useState<MealRecord['mealType']>('lunch');
+
+  // 編集モーダル用の状態
+  const [editingItem, setEditingItem] = useState<{
+    mealType: MealRecord['mealType'];
+    food: FoodItem;
+  } | null>(null);
+
+  // 新規手動入力・スキャン結果フォーム状態
+  const [formFood, setFormFood] = useState<FoodItem>({
+    id: '',
+    name: '',
+    calories: 0,
+    protein: 0,
+    fat: 0,
+    carbs: 0
+  });
 
   const currentDay = useMemo(() => {
     return data[currentDate] || { date: currentDate, meals: [] };
@@ -131,238 +104,328 @@ export default function App() {
     let cals = 0, p = 0, f = 0, c = 0;
     currentDay.meals.forEach(meal => {
       meal.items.forEach(item => {
-        cals += item.calories;
-        p += item.protein;
-        f += item.fat;
-        c += item.carbs;
+        cals += Number(item.calories) || 0;
+        p += Number(item.protein) || 0;
+        f += Number(item.fat) || 0;
+        c += Number(item.carbs) || 0;
       });
     });
     return { cals, p: Math.round(p), f: Math.round(f), c: Math.round(c) };
   }, [currentDay]);
 
   const getDayStatus = (cals: number) => {
-    if (cals === 0) return { label: '未記録', color: 'bg-slate-800 text-slate-500 border-slate-700' };
+    if (cals === 0) return { label: '未記録', dotColor: 'bg-stone-600', textColor: 'text-stone-400' };
     const diff = Math.abs(cals - TARGET_CALORIES);
     if (diff <= TARGET_CALORIES * 0.1) {
-      return { label: '適正', color: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30' };
+      return { label: '適正', dotColor: 'bg-emerald-500', textColor: 'text-emerald-400' };
     } else if (diff <= TARGET_CALORIES * 0.25) {
-      return { label: '注意', color: 'bg-amber-500/10 text-amber-400 border-amber-500/30' };
+      return { label: '注意', dotColor: 'bg-amber-400', textColor: 'text-amber-400' };
     }
-    return { label: '大幅超過/不足', color: 'bg-rose-500/10 text-rose-400 border-rose-500/30' };
+    return { label: '過剰 / 不足', dotColor: 'bg-orange-500', textColor: 'text-orange-400' };
   };
 
-  const handleScanSimulation = async (sampleItem: typeof SAMPLE_BARCODES[0]) => {
+  // 食事追加・保存
+  const saveFoodToMeal = (food: FoodItem, targetType: MealRecord['mealType']) => {
+    const updatedMeals = [...currentDay.meals];
+    const targetMeal = updatedMeals.find(m => m.mealType === targetType);
+
+    const completeFood: FoodItem = {
+      ...food,
+      id: food.id || generateId('f'),
+      calories: Number(food.calories) || 0,
+      protein: Number(food.protein) || 0,
+      fat: Number(food.fat) || 0,
+      carbs: Number(food.carbs) || 0,
+    };
+
+    if (targetMeal) {
+      targetMeal.items.push(completeFood);
+    } else {
+      updatedMeals.push({
+        id: generateId('m'),
+        mealType: targetType,
+        time: new Date().toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' }),
+        items: [completeFood]
+      });
+    }
+
+    setData(prev => ({
+      ...prev,
+      [currentDate]: {
+        ...currentDay,
+        meals: updatedMeals
+      }
+    }));
+
+    setIsScannerOpen(false);
+  };
+
+  // 食事の更新（編集保存）
+  const updateFoodItem = () => {
+    if (!editingItem) return;
+
+    const updatedMeals = currentDay.meals.map(meal => {
+      if (meal.mealType === editingItem.mealType) {
+        return {
+          ...meal,
+          items: meal.items.map(item => item.id === editingItem.food.id ? {
+            ...editingItem.food,
+            calories: Number(editingItem.food.calories) || 0,
+            protein: Number(editingItem.food.protein) || 0,
+            fat: Number(editingItem.food.fat) || 0,
+            carbs: Number(editingItem.food.carbs) || 0,
+          } : item)
+        };
+      }
+      return meal;
+    });
+
+    setData(prev => ({
+      ...prev,
+      [currentDate]: {
+        ...currentDay,
+        meals: updatedMeals
+      }
+    }));
+
+    setEditingItem(null);
+  };
+
+  // 食事の削除
+  const deleteFoodItem = (mealType: MealRecord['mealType'], foodId: string) => {
+    const updatedMeals = currentDay.meals
+      .map(meal => {
+        if (meal.mealType === mealType) {
+          return {
+            ...meal,
+            items: meal.items.filter(item => item.id !== foodId)
+          };
+        }
+        return meal;
+      })
+      .filter(meal => meal.items.length > 0);
+
+    setData(prev => ({
+      ...prev,
+      [currentDate]: {
+        ...currentDay,
+        meals: updatedMeals
+      }
+    }));
+
+    setEditingItem(null);
+  };
+
+  // バーコード取得処理（Open Food Facts API）
+  const handleBarcodeSearch = async (barcode: string) => {
+    if (!barcode.trim()) return;
     setIsScanningApi(true);
     try {
-      const res = await fetch(`https://world.openfoodfacts.org/api/v2/product/${sampleItem.barcode}.json?fields=product_name,nutriments`);
+      const res = await fetch(`https://world.openfoodfacts.org/api/v2/product/${barcode}.json?fields=product_name,nutriments`);
       if (res.ok) {
         const json = await res.json();
         if (json.status === 1 && json.product) {
           const nut = json.product.nutriments || {};
-          setScannedFood({
+          setFormFood({
             id: generateId('f'),
-            name: json.product.product_name || sampleItem.name,
-            calories: Math.round(nut['energy-kcal_100g'] ?? sampleItem.calories),
-            protein: Math.round(nut['proteins_100g'] ?? sampleItem.protein),
-            fat: Math.round(nut['fat_100g'] ?? sampleItem.fat),
-            carbs: Math.round(nut['carbohydrates_100g'] ?? sampleItem.carbs),
-            barcode: sampleItem.barcode
+            name: json.product.product_name || '名称不明の食品',
+            calories: Math.round(nut['energy-kcal_100g'] ?? nut['energy-kcal'] ?? 0),
+            protein: Math.round(nut['proteins_100g'] ?? nut['proteins'] ?? 0),
+            fat: Math.round(nut['fat_100g'] ?? nut['fat'] ?? 0),
+            carbs: Math.round(nut['carbohydrates_100g'] ?? nut['carbohydrates'] ?? 0),
+            barcode
           });
           setIsScanningApi(false);
           return;
         }
       }
-    } catch {
-      // フォールバック
+    } catch (e) {
+      console.error(e);
     }
-
-    setTimeout(() => {
-      setScannedFood({
-        id: generateId('f'),
-        name: sampleItem.name,
-        calories: sampleItem.calories,
-        protein: sampleItem.protein,
-        fat: sampleItem.fat,
-        carbs: sampleItem.carbs,
-        barcode: sampleItem.barcode
-      });
-      setIsScanningApi(false);
-    }, 600);
-  };
-
-  const addFoodToMeal = (food: FoodItem) => {
-    const updatedMeals = [...currentDay.meals];
-    const targetMeal = updatedMeals.find(m => m.mealType === selectedMealType);
-
-    if (targetMeal) {
-      targetMeal.items.push(food);
-    } else {
-      updatedMeals.push({
-        id: generateId('m'),
-        mealType: selectedMealType,
-        time: new Date().toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' }),
-        items: [food]
-      });
-    }
-
-    setData({
-      ...data,
-      [currentDate]: {
-        ...currentDay,
-        meals: updatedMeals
-      }
+    // 見つからない場合は空の入力用フォームとして展開
+    setFormFood({
+      id: generateId('f'),
+      name: '',
+      calories: 0,
+      protein: 0,
+      fat: 0,
+      carbs: 0,
+      barcode
     });
-
-    setScannedFood(null);
-    setIsScannerOpen(false);
+    setIsScanningApi(false);
   };
+
+  const progressPercent = Math.min(100, Math.round((dailyTotals.cals / TARGET_CALORIES) * 100));
 
   return (
-    <div className="max-w-md mx-auto min-h-screen bg-slate-950 text-slate-100 flex flex-col pb-24 select-none">
-      {/* ヘッダー */}
-      <header className="sticky top-0 z-30 bg-slate-900/90 backdrop-blur-md px-4 py-3 border-b border-slate-800 flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <div className="w-8 h-8 rounded-lg bg-emerald-500/20 text-emerald-400 flex items-center justify-center font-bold">
-            <Flame className="w-5 h-5" />
+    <div className="max-w-md mx-auto min-h-screen bg-[#141416] text-[#E4E4E7] flex flex-col pb-28 selection:bg-orange-500/30">
+      {/* 上部ヘッダー */}
+      <header className="sticky top-0 z-30 bg-[#141416]/95 backdrop-blur-md px-5 py-3.5 border-b border-stone-800/60 flex items-center justify-between">
+        <div className="flex items-center gap-2.5">
+          <div className="w-7 h-7 rounded-full bg-orange-500/15 text-orange-400 flex items-center justify-center">
+            <Utensils className="w-4 h-4" />
           </div>
-          <div>
-            <h1 className="font-bold text-base tracking-tight leading-none text-white">BiteLog</h1>
-            <span className="text-[10px] text-slate-400">PWA 栄養記録</span>
-          </div>
+          <span className="font-semibold text-sm tracking-tight text-stone-100">BiteLog</span>
         </div>
 
-        <nav className="flex bg-slate-800/80 rounded-lg p-0.5 border border-slate-700/60">
+        <nav className="flex bg-stone-900 rounded-full p-0.5 border border-stone-800">
           {(['daily', 'calendar', 'trends'] as const).map(tab => (
             <button
               key={tab}
               onClick={() => setActiveTab(tab)}
-              className={`px-2.5 py-1 text-xs font-medium rounded-md transition-all ${
-                activeTab === tab ? 'bg-emerald-500 text-white shadow-sm' : 'text-slate-400 hover:text-slate-200'
+              className={`px-3 py-1 text-xs font-medium rounded-full transition-all ${
+                activeTab === tab ? 'bg-stone-750 text-stone-100 bg-stone-800 shadow-sm' : 'text-stone-400 hover:text-stone-200'
               }`}
             >
-              {tab === 'daily' ? '日次' : tab === 'calendar' ? '月度' : '推移'}
+              {tab === 'daily' ? '今日' : tab === 'calendar' ? 'カレンダー' : '推移'}
             </button>
           ))}
         </nav>
       </header>
 
-      {/* メインビュー */}
-      <main className="p-4 flex-1">
+      {/* メインコンテンツ */}
+      <main className="p-4 flex-1 space-y-4">
         {activeTab === 'daily' && (
-          <div className="space-y-4">
-            {/* 日付バー */}
-            <div className="flex items-center justify-between bg-slate-900/60 p-2 rounded-xl border border-slate-800">
+          <>
+            {/* 日付切り替えバー */}
+            <div className="flex items-center justify-between px-2 py-1">
               <button
                 onClick={() => {
                   const d = new Date(currentDate);
                   d.setDate(d.getDate() - 1);
                   setCurrentDate(d.toISOString().split('T')[0]);
                 }}
-                className="p-1 text-slate-400 hover:text-white"
+                className="p-1.5 rounded-full hover:bg-stone-850 text-stone-400 hover:text-stone-200"
               >
                 <ChevronLeft className="w-5 h-5" />
               </button>
-              <span className="font-semibold text-sm">{currentDate}</span>
+              <div className="text-center">
+                <p className="text-sm font-semibold tracking-tight text-stone-200">
+                  {currentDate === getTodayString() ? '今日' : currentDate}
+                </p>
+                <span className="text-[11px] text-stone-400 font-normal">{currentDate}</span>
+              </div>
               <button
                 onClick={() => {
                   const d = new Date(currentDate);
                   d.setDate(d.getDate() + 1);
                   setCurrentDate(d.toISOString().split('T')[0]);
                 }}
-                className="p-1 text-slate-400 hover:text-white"
+                className="p-1.5 rounded-full hover:bg-stone-850 text-stone-400 hover:text-stone-200"
               >
                 <ChevronRight className="w-5 h-5" />
               </button>
             </div>
 
-            {/* サマリーカード */}
-            <div className="bg-slate-900/80 p-4 rounded-2xl border border-slate-800 space-y-3">
+            {/* カロリーサマリー */}
+            <div className="bg-[#1C1C1E] p-5 rounded-2xl border border-stone-800/80 shadow-sm space-y-4">
               <div className="flex justify-between items-baseline">
                 <div>
-                  <span className="text-2xl font-black text-white">{dailyTotals.cals}</span>
-                  <span className="text-xs text-slate-400 ml-1">/ {TARGET_CALORIES} kcal</span>
+                  <span className="text-3xl font-bold tracking-tight text-stone-100">{dailyTotals.cals}</span>
+                  <span className="text-xs text-stone-400 ml-1.5">/ {TARGET_CALORIES} kcal</span>
                 </div>
-                <span className={`text-xs px-2 py-0.5 rounded-full border ${getDayStatus(dailyTotals.cals).color}`}>
-                  {getDayStatus(dailyTotals.cals).label}
-                </span>
+                <div className="flex items-center gap-1.5 text-xs">
+                  <span className={`w-2 h-2 rounded-full ${getDayStatus(dailyTotals.cals).dotColor}`} />
+                  <span className={getDayStatus(dailyTotals.cals).textColor}>{getDayStatus(dailyTotals.cals).label}</span>
+                </div>
               </div>
 
-              {/* PFCバー */}
-              <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-800/80 text-center">
-                <div>
-                  <p className="text-[10px] text-slate-400">タンパク質 (P)</p>
-                  <p className="text-xs font-bold text-emerald-400">{dailyTotals.p} / {TARGET_PROTEIN}g</p>
+              {/* プログレスバー */}
+              <div className="w-full h-2 bg-stone-800 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-r from-orange-400 to-amber-300 rounded-full transition-all duration-300"
+                  style={{ width: `${progressPercent}%` }}
+                />
+              </div>
+
+              {/* PFC バランス */}
+              <div className="grid grid-cols-3 gap-2 pt-2 border-t border-stone-800/60 text-center">
+                <div className="bg-stone-900/40 py-2 rounded-xl">
+                  <span className="text-[10px] text-stone-400 block mb-0.5">タンパク質 (P)</span>
+                  <span className="text-xs font-semibold text-stone-200">{dailyTotals.p}</span>
+                  <span className="text-[10px] text-stone-400 ml-0.5">/ {TARGET_PROTEIN}g</span>
                 </div>
-                <div>
-                  <p className="text-[10px] text-slate-400">脂質 (F)</p>
-                  <p className="text-xs font-bold text-amber-400">{dailyTotals.f} / {TARGET_FAT}g</p>
+                <div className="bg-stone-900/40 py-2 rounded-xl">
+                  <span className="text-[10px] text-stone-400 block mb-0.5">脂質 (F)</span>
+                  <span className="text-xs font-semibold text-stone-200">{dailyTotals.f}</span>
+                  <span className="text-[10px] text-stone-400 ml-0.5">/ {TARGET_FAT}g</span>
                 </div>
-                <div>
-                  <p className="text-[10px] text-slate-400">炭水化物 (C)</p>
-                  <p className="text-xs font-bold text-sky-400">{dailyTotals.c} / {TARGET_CARBS}g</p>
+                <div className="bg-stone-900/40 py-2 rounded-xl">
+                  <span className="text-[10px] text-stone-400 block mb-0.5">炭水化物 (C)</span>
+                  <span className="text-xs font-semibold text-stone-200">{dailyTotals.c}</span>
+                  <span className="text-[10px] text-stone-400 ml-0.5">/ {TARGET_CARBS}g</span>
                 </div>
               </div>
             </div>
 
-            {/* 食事リスト */}
+            {/* 食事区分リスト */}
             <div className="space-y-3">
               {(['breakfast', 'lunch', 'dinner', 'snack'] as const).map(type => {
                 const labelMap = { breakfast: '朝食', lunch: '昼食', dinner: '夕食', snack: '間食' };
                 const meal = currentDay.meals.find(m => m.mealType === type);
 
                 return (
-                  <div key={type} className="bg-slate-900/50 rounded-xl p-3 border border-slate-800/60">
-                    <div className="flex justify-between items-center mb-2">
-                      <span className="text-xs font-bold text-slate-300">{labelMap[type]}</span>
+                  <div key={type} className="bg-[#1C1C1E] rounded-2xl p-4 border border-stone-800/70">
+                    <div className="flex justify-between items-center mb-2.5">
+                      <span className="text-xs font-semibold text-stone-300">{labelMap[type]}</span>
                       <button
                         onClick={() => {
                           setSelectedMealType(type);
+                          setFormFood({ id: '', name: '', calories: 0, protein: 0, fat: 0, carbs: 0 });
                           setIsScannerOpen(true);
                         }}
-                        className="text-[11px] text-emerald-400 hover:text-emerald-300 flex items-center gap-1 bg-emerald-500/10 px-2 py-0.5 rounded-md"
+                        className="text-[11px] text-orange-400 hover:text-orange-300 flex items-center gap-1 bg-orange-500/10 hover:bg-orange-500/15 px-2.5 py-1 rounded-full transition-colors"
                       >
-                        <Plus className="w-3 h-3" /> バーコード追加
+                        <Plus className="w-3.5 h-3.5" /> 記録する
                       </button>
                     </div>
 
                     {meal && meal.items.length > 0 ? (
-                      <div className="space-y-1.5">
+                      <div className="space-y-2">
                         {meal.items.map(item => (
-                          <div key={item.id} className="flex justify-between items-center text-xs bg-slate-850 p-2 rounded-lg bg-slate-900">
-                            <div>
-                              <p className="font-medium text-slate-200">{item.name}</p>
-                              <p className="text-[10px] text-slate-500">
-                                P:{item.protein}g F:{item.fat}g C:{item.carbs}g
+                          <div
+                            key={item.id}
+                            onClick={() => setEditingItem({ mealType: type, food: { ...item } })}
+                            className="flex justify-between items-center text-xs p-2.5 rounded-xl bg-stone-900/80 hover:bg-stone-850 cursor-pointer border border-stone-800/40 transition-colors"
+                          >
+                            <div className="flex-1 pr-2">
+                              <p className="font-medium text-stone-200">{item.name}</p>
+                              <p className="text-[10px] text-stone-400 mt-0.5">
+                                P {item.protein}g · F {item.fat}g · C {item.carbs}g
                               </p>
                             </div>
-                            <span className="font-bold text-slate-300">{item.calories} kcal</span>
+                            <div className="flex items-center gap-2">
+                              <span className="font-semibold text-stone-300">{item.calories} kcal</span>
+                              <Edit2 className="w-3.5 h-3.5 text-stone-400" />
+                            </div>
                           </div>
                         ))}
                       </div>
                     ) : (
-                      <p className="text-[11px] text-slate-600 py-1">記録がありません</p>
+                      <p className="text-[11px] text-stone-400 py-1">記録なし</p>
                     )}
                   </div>
                 );
               })}
             </div>
-          </div>
+          </>
         )}
 
+        {/* カレンダー */}
         {activeTab === 'calendar' && (
-          <div className="bg-slate-900/80 p-4 rounded-2xl border border-slate-800">
-            <h2 className="text-sm font-bold text-slate-200 mb-3 flex items-center gap-2">
-              <CalendarIcon className="w-4 h-4 text-emerald-400" /> 2026年 11月
+          <div className="bg-[#1C1C1E] p-5 rounded-2xl border border-stone-800/80">
+            <h2 className="text-xs font-semibold text-stone-300 mb-4 flex items-center gap-2">
+              <CalendarIcon className="w-4 h-4 text-orange-400" /> 日別ステータス
             </h2>
             <div className="grid grid-cols-7 gap-1.5 text-center text-[10px]">
               {['日', '月', '火', '水', '木', '金', '土'].map((d, i) => (
-                <div key={i} className="text-slate-500 font-bold py-1">{d}</div>
+                <div key={i} className="text-stone-400 font-medium py-1">{d}</div>
               ))}
               {Array.from({ length: 30 }).map((_, i) => {
                 const dayNum = i + 1;
                 const dStr = `2026-11-${String(dayNum).padStart(2, '0')}`;
                 const dayItem = data[dStr];
-                const cals = dayItem?.meals.reduce((acc, m) => acc + m.items.reduce((s, it) => s + it.calories, 0), 0) || 0;
+                const cals = dayItem?.meals.reduce((acc, m) => acc + m.items.reduce((s, it) => s + (Number(it.calories) || 0), 0), 0) || 0;
                 const st = getDayStatus(cals);
 
                 return (
@@ -372,12 +435,15 @@ export default function App() {
                       setCurrentDate(dStr);
                       setActiveTab('daily');
                     }}
-                    className={`h-12 rounded-lg border flex flex-col items-center justify-between p-1 transition-all ${
-                      currentDate === dStr ? 'ring-2 ring-emerald-400' : ''
-                    } ${st.color}`}
+                    className={`h-12 rounded-xl border flex flex-col items-center justify-between p-1.5 transition-all ${
+                      currentDate === dStr
+                        ? 'border-orange-500 bg-orange-500/10'
+                        : 'border-stone-800/60 bg-stone-900/40 hover:bg-stone-850'
+                    }`}
                   >
-                    <span className="font-bold">{dayNum}</span>
-                    <span className="text-[8px] leading-tight font-mono">{cals > 0 ? `${cals}` : '-'}</span>
+                    <span className="font-medium text-stone-300">{dayNum}</span>
+                    <span className="text-[8px] font-mono text-stone-400">{cals > 0 ? `${cals}` : '-'}</span>
+                    <span className={`w-1.5 h-1.5 rounded-full ${st.dotColor}`} />
                   </button>
                 );
               })}
@@ -385,95 +451,239 @@ export default function App() {
           </div>
         )}
 
+        {/* 推移グラフ */}
         {activeTab === 'trends' && (
-          <div className="space-y-4">
-            <div className="bg-slate-900/80 p-4 rounded-2xl border border-slate-800">
-              <h2 className="text-sm font-bold text-slate-200 mb-3 flex items-center gap-2">
-                <BarChart3 className="w-4 h-4 text-emerald-400" /> 直近のカロリー推移
-              </h2>
-              <div className="h-40 flex items-end justify-between gap-2 pt-6 pb-2 border-b border-slate-800">
+          <div className="bg-[#1C1C1E] p-5 rounded-2xl border border-stone-800/80 space-y-4">
+            <h2 className="text-xs font-semibold text-stone-300 flex items-center gap-2">
+              <BarChart3 className="w-4 h-4 text-orange-400" /> 摂取カロリー推移
+            </h2>
+            {Object.keys(data).length === 0 ? (
+              <p className="text-xs text-stone-400 py-8 text-center">記録データがまだありません</p>
+            ) : (
+              <div className="h-44 flex items-end justify-between gap-2 pt-6 pb-2 border-b border-stone-800">
                 {Object.keys(data).sort().map(d => {
                   const dayItem = data[d];
-                  const cals = dayItem?.meals.reduce((acc, m) => acc + m.items.reduce((s, it) => s + it.calories, 0), 0) || 0;
+                  const cals = dayItem?.meals.reduce((acc, m) => acc + m.items.reduce((s, it) => s + (Number(it.calories) || 0), 0), 0) || 0;
                   const heightPercent = Math.min(100, Math.round((cals / 3000) * 100));
 
                   return (
-                    <div key={d} className="flex-1 flex flex-col items-center gap-1 h-full justify-end">
+                    <div key={d} className="flex-1 flex flex-col items-center gap-1.5 h-full justify-end">
                       <div
                         style={{ height: `${heightPercent}%` }}
-                        className={`w-full max-w-[24px] rounded-t-md transition-all ${
+                        className={`w-full max-w-[20px] rounded-t-sm transition-all ${
                           Math.abs(cals - TARGET_CALORIES) <= TARGET_CALORIES * 0.1
-                            ? 'bg-emerald-500'
-                            : 'bg-amber-500'
+                            ? 'bg-emerald-500/80'
+                            : 'bg-orange-400/80'
                         }`}
                       />
-                      <span className="text-[9px] text-slate-400">{d.slice(8)}日</span>
+                      <span className="text-[9px] text-stone-400">{d.slice(8)}日</span>
                     </div>
                   );
                 })}
               </div>
-              <p className="text-[10px] text-slate-500 mt-2 text-right">目標: {TARGET_CALORIES} kcal</p>
-            </div>
+            )}
+            <p className="text-[10px] text-stone-400 text-right">目標: {TARGET_CALORIES} kcal</p>
           </div>
         )}
       </main>
 
-      {/* スキャンモーダル（API連携・シミュレーション） */}
+      {/* 登録モーダル（バーコード / 手動） */}
       {isScannerOpen && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex flex-col justify-end">
-          <div className="bg-slate-900 border-t border-slate-800 rounded-t-3xl p-5 space-y-4 max-w-md mx-auto w-full animate-in slide-in-from-bottom duration-200">
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex flex-col justify-end">
+          <div className="bg-[#1C1C1E] border-t border-stone-800 rounded-t-3xl p-5 space-y-4 max-w-md mx-auto w-full">
             <div className="flex justify-between items-center">
-              <h3 className="font-bold text-sm text-white flex items-center gap-2">
-                <Camera className="w-4 h-4 text-emerald-400" /> バーコード読み取り
+              <h3 className="font-semibold text-sm text-stone-100 flex items-center gap-2">
+                <Camera className="w-4 h-4 text-orange-400" /> 食事の記録
               </h3>
-              <button onClick={() => setIsScannerOpen(false)} className="p-1 text-slate-400 hover:text-white">
+              <button onClick={() => setIsScannerOpen(false)} className="p-1 text-stone-400 hover:text-stone-200">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            {isScanningApi ? (
-              <div className="py-8 text-center space-y-2">
-                <div className="w-8 h-8 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin mx-auto" />
-                <p className="text-xs text-slate-400">Open Food Facts API 照会中...</p>
+            {/* バーコード入力検索 */}
+            <div className="flex gap-2">
+              <input
+                type="text"
+                placeholder="JANコードを入力 (例: 4902720138987)"
+                className="flex-1 bg-stone-900 border border-stone-800 rounded-xl px-3 py-2 text-xs text-stone-200 placeholder:text-stone-500 focus:outline-none focus:border-stone-600"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    handleBarcodeSearch((e.target as HTMLInputElement).value);
+                  }
+                }}
+              />
+              <button
+                onClick={(e) => {
+                  const input = (e.currentTarget.previousSibling as HTMLInputElement).value;
+                  handleBarcodeSearch(input);
+                }}
+                className="px-3 py-2 bg-stone-800 hover:bg-stone-750 text-stone-200 text-xs rounded-xl font-medium"
+              >
+                照会
+              </button>
+            </div>
+
+            {isScanningApi && (
+              <p className="text-xs text-stone-400 text-center py-2">Open Food Facts を検索中...</p>
+            )}
+
+            {/* 食事入力フォーム */}
+            <div className="space-y-3 pt-2">
+              <div>
+                <label className="text-[11px] text-stone-400 block mb-1">品名</label>
+                <input
+                  type="text"
+                  value={formFood.name}
+                  onChange={e => setFormFood({ ...formFood, name: e.target.value })}
+                  placeholder="例: サラダチキン"
+                  className="w-full bg-stone-900 border border-stone-800 rounded-xl px-3 py-2 text-xs text-stone-200 focus:outline-none focus:border-stone-600"
+                />
               </div>
-            ) : scannedFood ? (
-              <div className="space-y-3 bg-slate-950 p-4 rounded-xl border border-slate-800">
+
+              <div className="grid grid-cols-4 gap-2">
                 <div>
-                  <span className="text-[10px] text-emerald-400 font-mono">JAN: {scannedFood.barcode}</span>
-                  <h4 className="font-bold text-sm text-white">{scannedFood.name}</h4>
+                  <label className="text-[10px] text-stone-400 block mb-1">kcal</label>
+                  <input
+                    type="number"
+                    value={formFood.calories || ''}
+                    onChange={e => setFormFood({ ...formFood, calories: Number(e.target.value) })}
+                    className="w-full bg-stone-900 border border-stone-800 rounded-xl p-2 text-xs text-stone-200 text-center"
+                  />
                 </div>
-                <div className="grid grid-cols-4 gap-1 text-center py-2 bg-slate-900/60 rounded-lg text-[11px]">
-                  <div><span className="text-slate-500 block text-[9px]">熱量</span><span className="font-bold">{scannedFood.calories}</span>kcal</div>
-                  <div><span className="text-emerald-400 block text-[9px]">P</span><span className="font-bold">{scannedFood.protein}</span>g</div>
-                  <div><span className="text-amber-400 block text-[9px]">F</span><span className="font-bold">{scannedFood.fat}</span>g</div>
-                  <div><span className="text-sky-400 block text-[9px]">C</span><span className="font-bold">{scannedFood.carbs}</span>g</div>
+                <div>
+                  <label className="text-[10px] text-stone-400 block mb-1">P (g)</label>
+                  <input
+                    type="number"
+                    value={formFood.protein || ''}
+                    onChange={e => setFormFood({ ...formFood, protein: Number(e.target.value) })}
+                    className="w-full bg-stone-900 border border-stone-800 rounded-xl p-2 text-xs text-stone-200 text-center"
+                  />
                 </div>
+                <div>
+                  <label className="text-[10px] text-stone-400 block mb-1">F (g)</label>
+                  <input
+                    type="number"
+                    value={formFood.fat || ''}
+                    onChange={e => setFormFood({ ...formFood, fat: Number(e.target.value) })}
+                    className="w-full bg-stone-900 border border-stone-800 rounded-xl p-2 text-xs text-stone-200 text-center"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] text-stone-400 block mb-1">C (g)</label>
+                  <input
+                    type="number"
+                    value={formFood.carbs || ''}
+                    onChange={e => setFormFood({ ...formFood, carbs: Number(e.target.value) })}
+                    className="w-full bg-stone-900 border border-stone-800 rounded-xl p-2 text-xs text-stone-200 text-center"
+                  />
+                </div>
+              </div>
+
+              <button
+                disabled={!formFood.name.trim()}
+                onClick={() => saveFoodToMeal(formFood, selectedMealType)}
+                className="w-full py-3 bg-orange-500 hover:bg-orange-400 disabled:opacity-50 text-stone-950 font-semibold rounded-xl text-xs flex items-center justify-center gap-1.5 transition-colors mt-2"
+              >
+                <Check className="w-4 h-4" /> 記録に追加
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 編集・削除モーダル */}
+      {editingItem && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex flex-col justify-end">
+          <div className="bg-[#1C1C1E] border-t border-stone-800 rounded-t-3xl p-5 space-y-4 max-w-md mx-auto w-full">
+            <div className="flex justify-between items-center">
+              <h3 className="font-semibold text-sm text-stone-100 flex items-center gap-2">
+                <Edit2 className="w-4 h-4 text-orange-400" /> 食事の編集
+              </h3>
+              <button onClick={() => setEditingItem(null)} className="p-1 text-stone-400 hover:text-stone-200">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="text-[11px] text-stone-400 block mb-1">品名</label>
+                <input
+                  type="text"
+                  value={editingItem.food.name}
+                  onChange={e => setEditingItem({
+                    ...editingItem,
+                    food: { ...editingItem.food, name: e.target.value }
+                  })}
+                  className="w-full bg-stone-900 border border-stone-800 rounded-xl px-3 py-2 text-xs text-stone-200"
+                />
+              </div>
+
+              <div className="grid grid-cols-4 gap-2">
+                <div>
+                  <label className="text-[10px] text-stone-400 block mb-1">kcal</label>
+                  <input
+                    type="number"
+                    value={editingItem.food.calories}
+                    onChange={e => setEditingItem({
+                      ...editingItem,
+                      food: { ...editingItem.food, calories: Number(e.target.value) }
+                    })}
+                    className="w-full bg-stone-900 border border-stone-800 rounded-xl p-2 text-xs text-stone-200 text-center"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] text-stone-400 block mb-1">P (g)</label>
+                  <input
+                    type="number"
+                    value={editingItem.food.protein}
+                    onChange={e => setEditingItem({
+                      ...editingItem,
+                      food: { ...editingItem.food, protein: Number(e.target.value) }
+                    })}
+                    className="w-full bg-stone-900 border border-stone-800 rounded-xl p-2 text-xs text-stone-200 text-center"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] text-stone-400 block mb-1">F (g)</label>
+                  <input
+                    type="number"
+                    value={editingItem.food.fat}
+                    onChange={e => setEditingItem({
+                      ...editingItem,
+                      food: { ...editingItem.food, fat: Number(e.target.value) }
+                    })}
+                    className="w-full bg-stone-900 border border-stone-800 rounded-xl p-2 text-xs text-stone-200 text-center"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] text-stone-400 block mb-1">C (g)</label>
+                  <input
+                    type="number"
+                    value={editingItem.food.carbs}
+                    onChange={e => setEditingItem({
+                      ...editingItem,
+                      food: { ...editingItem.food, carbs: Number(e.target.value) }
+                    })}
+                    className="w-full bg-stone-900 border border-stone-800 rounded-xl p-2 text-xs text-stone-200 text-center"
+                  />
+                </div>
+              </div>
+
+              <div className="flex gap-2 pt-2">
                 <button
-                  onClick={() => addFoodToMeal(scannedFood)}
-                  className="w-full py-2.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-xl text-xs flex items-center justify-center gap-1 shadow-lg shadow-emerald-500/20"
+                  onClick={() => deleteFoodItem(editingItem.mealType, editingItem.food.id)}
+                  className="flex-1 py-2.5 bg-stone-900 hover:bg-stone-800 border border-stone-800 text-stone-400 hover:text-red-400 font-medium rounded-xl text-xs flex items-center justify-center gap-1 transition-colors"
                 >
-                  <CheckCircle2 className="w-4 h-4" /> この食事を追加
+                  <Trash2 className="w-3.5 h-3.5" /> 削除
+                </button>
+                <button
+                  onClick={updateFoodItem}
+                  className="flex-2 py-2.5 bg-orange-500 hover:bg-orange-400 text-stone-950 font-semibold rounded-xl text-xs flex items-center justify-center gap-1 transition-colors"
+                >
+                  <Check className="w-3.5 h-3.5" /> 更新する
                 </button>
               </div>
-            ) : (
-              <div className="space-y-3">
-                <p className="text-xs text-slate-400">
-                  サンプル食品をタップすると、JANコードからAPI栄養素を取得します:
-                </p>
-                <div className="grid grid-cols-2 gap-2">
-                  {SAMPLE_BARCODES.map(sb => (
-                    <button
-                      key={sb.barcode}
-                      onClick={() => handleScanSimulation(sb)}
-                      className="p-2.5 bg-slate-800/80 hover:bg-slate-800 border border-slate-700/60 rounded-xl text-left transition-all"
-                    >
-                      <p className="text-xs font-bold text-slate-200 truncate">{sb.name}</p>
-                      <p className="text-[10px] text-slate-400 font-mono">{sb.calories} kcal</p>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
+            </div>
           </div>
         </div>
       )}
